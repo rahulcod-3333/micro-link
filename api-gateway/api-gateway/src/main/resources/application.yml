@@ -12,7 +12,7 @@ spring:
             - Path=/api/v1/users/**
           filters:
             - StripPrefix=2
-#we cannot put authentication controller here becoz AuthController present inside the UserService already accepts login and
+#we cannot put authentication controller here becoz AuthController present inside the UserService already accepts login
 #and signup request
         - id: post-service
           uri: lb://POST-SERVICE
