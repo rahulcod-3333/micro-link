@@ -1,8 +1,22 @@
-import { startTransition, useEffect, useRef, useState } from 'react';
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import gsap from 'gsap';
-import { fetchFeedPosts, fetchConnections, fetchRecommendations, fetchReceivedRequest } from '../lib/api';
+import {
+  useAcceptConnectionRequestMutation,
+  useConnectionsQuery,
+  useFeedPostsQuery,
+  useReceivedRequestsQuery,
+  useRecommendationsQuery,
+  useRejectConnectionRequestMutation,
+  useSendConnectionRequestMutation,
+  useSentRequestsQuery,
+} from '../hooks/useAppQueries';
 import { clearAuthTokens, getCurrentUser } from '../lib/auth';
-import { formatRelativeTime, getAvatarGradient } from '../lib/format';
+import { getAvatarGradient } from '../lib/format';
 import CreatePostBox from './CreatePostBox';
 import PostCards from './PostCards';
 
@@ -20,11 +34,11 @@ const REQUESTS = [];
 // }
 
 const NAV_ITEMS = [
-  { icon: HomeIcon,      label: 'Feed',        href: '/',        active: true  },
+  { icon: HomeIcon,      label: 'Feed',        href: '/feed',    active: true  },
   { icon: NetworkIcon,   label: 'Network',     href: '/network', active: false },
   { icon: CommunityIcon, label: 'Community',   href: '#',        active: false },
   { icon: ChatIcon,      label: 'Messages',    href: '#',        active: false },
-  { icon: ExploreIcon,   label: 'Explore',     href: '/',        active: false },
+  { icon: ExploreIcon,   label: 'Explore',     href: '/feed',    active: false },
 ];
 
 function HomeIcon()      { return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 12l8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25"/></svg>; }
@@ -43,77 +57,103 @@ function Avatar({ name, color, size = 'md' }) {
       className={`${sizes[size]} rounded-full flex items-center justify-center font-black text-white flex-shrink-0`}
       style={{ background: `linear-gradient(135deg, ${color[0]}, ${color[1]})` }}
     >
-      {name.charAt(0).toUpperCase()}
+      {(name || 'U').charAt(0).toUpperCase()}
     </div>
   );
 }
 
 export default function LiveFeed() {
-  const [posts, setPosts] = useState([]);
-  const [connections, setConnections] = useState([]);
-  const [suggestions, setSuggestions] = useState([]);
-  const [request, setRequestes] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError]     = useState('');
-  const [tab, setTab]         = useState('popular');
-  const rootRef               = useRef(null);
+  const router = useRouter();
+  const queryClient = useQueryClient();
 
-  const currentUser           = getCurrentUser();
-  const gradient              = getAvatarGradient(currentUser?.userId);
-  const emailInitial          = currentUser?.email?.charAt(0)?.toUpperCase() ?? 'U';
+  // Server data lives in TanStack Query instead of duplicated component state.
+  const feedQuery = useFeedPostsQuery();
+  const connectionsQuery = useConnectionsQuery();
+  const recommendationsQuery = useRecommendationsQuery();
+  const receivedRequestsQuery = useReceivedRequestsQuery();
+  const sentRequestsQuery = useSentRequestsQuery();
 
+  const acceptRequestMutation = useAcceptConnectionRequestMutation();
+  const rejectRequestMutation = useRejectConnectionRequestMutation();
+  const sendRequestMutation = useSendConnectionRequestMutation();
+
+  const posts = feedQuery.data ?? [];
+  const connections = connectionsQuery.data ?? [];
+  const suggestions = recommendationsQuery.data ?? [];
+  const requests = receivedRequestsQuery.data ?? [];
+  const sentRequests = sentRequestsQuery.data ?? [];
+
+  const requestedIds = useMemo(
+    () => new Set(sentRequests.map((item) => item.userId ?? item.id).filter((id) => id != null)),
+    [sentRequests]
+  );
+
+  const [currentUser, setCurrentUser] = useState(null);
+  const [actionError, setActionError] = useState('');
+  const [tab, setTab] = useState('popular');
+  const rootRef = useRef(null);
+
+  const loading = feedQuery.isPending;
+  const auxiliaryQueryError =
+    connectionsQuery.error ||
+    recommendationsQuery.error ||
+    receivedRequestsQuery.error ||
+    sentRequestsQuery.error;
+  const error = actionError || feedQuery.error?.message || auxiliaryQueryError?.message || '';
+  const gradient = getAvatarGradient(currentUser?.userId);
+  const emailInitial = currentUser?.email?.charAt(0)?.toUpperCase() ?? 'U';
 
   function handleLogout() {
     clearAuthTokens();
-    window.location.href = '/login';
-  }
-
-  async function loadPosts() {
-    setLoading(true); 
-    setError('');
-    try {
-      const data = await fetchFeedPosts(); 
-      console.log("Feed Data:", data); 
-      startTransition(() => {
-        setPosts([...(data ?? [])].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)));
-      });
-    } catch (e) {
-      setError(e.message || 'Could not load posts.');
-    } finally {
-      setLoading(false);
-    }
+    queryClient.clear();
+    router.replace('/login');
+    router.refresh();
   }
 
   useEffect(() => {
-    loadPosts();
-    loadConnections();
-    loadSidebarData();
+    setCurrentUser(getCurrentUser());
   }, []);
 
-  async function loadConnections() {
-    try {
-      const data = await fetchConnections();
-      console.log(data);
-      setConnections(data || []);
+  async function handleIncomingRequest(request, action) {
+    const userId = request.userId ?? request.id;
+
+    if (userId == null) {
+      setActionError('Could not identify this connection request.');
+      return;
     }
-    catch (error) {
-      console.error("Failed to load connections:", error);
+
+    setActionError('');
+
+    try {
+      if (action === 'accept') {
+        await acceptRequestMutation.mutateAsync(userId);
+      } else {
+        await rejectRequestMutation.mutateAsync(userId);
+      }
+    } catch (actionError) {
+      console.error('Connection request action failed:', actionError);
+      setActionError(actionError.message || 'Unable to update connection request.');
     }
   }
 
-  async function loadSidebarData() {
+  async function handleSuggestionConnect(user) {
+    const userId = user.userId ?? user.id;
+
+    if (userId == null || requestedIds.has(userId) || sendRequestMutation.isPending) return;
+
+    setActionError('');
+
     try {
-      const [recommendationData, requestData] = await Promise.all([
-        fetchRecommendations(),
-        fetchReceivedRequest()
-      ]);
-      setSuggestions(recommendationData || []);
-      setRequestes(requestData || []);
-    }
-    catch (err) {
-      console.error("Failed to fetch Suggestions", err);
+      await sendRequestMutation.mutateAsync(userId);
+    } catch (sendError) {
+      console.error('Failed to send connection request:', sendError);
+      setActionError(sendError.message || 'Unable to send connection request.');
     }
   }
+
+  const visiblePosts = tab === 'popular'
+    ? [...posts].sort((a, b) => (b.likeCount ?? 0) - (a.likeCount ?? 0))
+    : [...posts].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
 
   useEffect(() => {
     const ctx = gsap.context(() => {
@@ -151,10 +191,14 @@ export default function LiveFeed() {
 
         <nav className="sidebar-nav">
           {NAV_ITEMS.map(({ icon: Icon, label, active, href }) => (
-            <a href={href} key={label} className={`feed-motion sidebar-nav-item ${active ? 'active' : ''}`}>
+            <Link
+              href={href}
+              key={label}
+              className={`feed-motion sidebar-nav-item ${active ? 'active' : ''}`}
+            >
               <Icon />
               <span>{label}</span>
-            </a>
+            </Link>
           ))}
         </nav>
 
@@ -234,7 +278,7 @@ export default function LiveFeed() {
 
 
         <div className="feed-motion">
-          <CreatePostBox onPostCreated={loadPosts} />
+          <CreatePostBox />
         </div>
 
 
@@ -243,7 +287,7 @@ export default function LiveFeed() {
           <div className="feed-tabs">
             <button className={`feed-tab ${tab === 'popular' ? 'active' : ''}`} onClick={() => setTab('popular')}>Popular</button>
             <button className={`feed-tab ${tab === 'latest'  ? 'active' : ''}`} onClick={() => setTab('latest')}>Latest</button>
-            <button className="feed-refresh-btn" onClick={loadPosts} title="Refresh">
+            <button className="feed-refresh-btn" onClick={() => feedQuery.refetch()} title="Refresh" disabled={feedQuery.isFetching}>
               <RefreshIcon />
             </button>
           </div>
@@ -272,7 +316,7 @@ export default function LiveFeed() {
         )}
 
 
-        {!loading && posts.map((post) => (
+        {!loading && visiblePosts.map((post) => (
           <div key={post.id} className="feed-motion">
             <PostCards post={post} />
           </div>
@@ -298,30 +342,31 @@ export default function LiveFeed() {
 
         <div className="feed-motion right-section">
           <div className="right-section-header">
-            <h4>Requests <span className="right-badge">{request.length}</span></h4>
+            <h4>Requests <span className="right-badge">{requests.length}</span></h4>
           </div>
-          
-          {request.length === 0 && (
-             <p className="text-xs text-slate-400">No pending requests.</p>
+
+          {requests.length === 0 && (
+            <p className="text-xs text-slate-400">No pending requests.</p>
           )}
 
-          {request.map((req) => {
-            const friendName = req.name || req.username || `User ${req.userId}`;
-            const colors = getAvatarGradient(req.userId); // Reusing your format.js function!
+          {requests.map((req) => {
+            const requestUserId = req.userId ?? req.id;
+            const friendName = req.name || req.username || req.email?.split('@')[0] || `User ${requestUserId}`;
+            const colors = getAvatarGradient(requestUserId);
 
             return (
-              <div key={req.userId} className="right-request-item">
+              <div key={requestUserId} className="right-request-item">
                 <Avatar name={friendName} color={[colors.from, colors.to]} size="sm" />
                 <div className="flex-1 min-w-0">
                   <p className="right-item-name">{friendName}</p>
                   <p className="right-item-sub truncate">wants to connect</p>
                   <div className="right-request-actions">
-                    <button 
-                      onClick={() => {/* Add your accept logic here */}} 
+                    <button
+                      onClick={() => handleIncomingRequest(req, 'accept')}
                       className="btn-accept"
                     >Accept</button>
-                    <button 
-                      onClick={() => {/* Add your decline logic here */}} 
+                    <button
+                      onClick={() => handleIncomingRequest(req, 'reject')}
                       className="btn-decline"
                     >Decline</button>
                   </div>
@@ -343,20 +388,31 @@ export default function LiveFeed() {
           )}
 
           {suggestions.map((sug) => {
-            const friendName = sug.name || sug.username || `User ${sug.userId}`;
-            const colors = getAvatarGradient(sug.userId);
+            const suggestionUserId = sug.userId ?? sug.id;
+            const friendName = sug.name || sug.username || sug.email?.split('@')[0] || `User ${suggestionUserId}`;
+            const colors = getAvatarGradient(suggestionUserId);
+            const requestSent = requestedIds.has(suggestionUserId);
 
             return (
-              <div key={sug.userId} className="right-suggestion-item">
+              <div key={suggestionUserId} className="right-suggestion-item">
                 <Avatar name={friendName} color={[colors.from, colors.to]} size="sm" />
                 <div className="flex-1 min-w-0">
                   <p className="right-item-name">{friendName}</p>
-                  <p className="right-item-sub">Suggested</p>
+                  <p className="right-item-sub">{requestSent ? 'Request sent' : 'Suggested'}</p>
                 </div>
-                <button className="btn-follow" title="Connect">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3.5 h-3.5">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 7.5v3m0 0v3m0-3h3m-3 0h-3m-2.25-4.125a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zM4 19.235v-.11a6.375 6.375 0 0112.75 0v.109A12.318 12.318 0 0110.374 21c-2.331 0-4.512-.645-6.374-1.766z"/>
-                  </svg>
+                <button
+                  className="btn-follow"
+                  title={requestSent ? 'Request sent' : 'Connect'}
+                  disabled={requestSent}
+                  onClick={() => handleSuggestionConnect(sug)}
+                >
+                  {requestSent ? (
+                    <span className="text-xs">✓</span>
+                  ) : (
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3.5 h-3.5">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M19 7.5v3m0 0v3m0-3h3m-3 0h-3m-2.25-4.125a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zM4 19.235v-.11a6.375 6.375 0 0112.75 0v.109A12.318 12.318 0 0110.374 21c-2.331 0-4.512-.645-6.374-1.766z"/>
+                    </svg>
+                  )}
                 </button>
               </div>
             );

@@ -1,8 +1,7 @@
-// src/components/SectionTitle.jsx
+"use client";
 import { gsap } from "gsap";
 import { useEffect, useRef } from "react";
 import { ScrollTrigger } from "gsap/dist/ScrollTrigger";
-import clsx from "clsx";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -39,7 +38,7 @@ const SectionTitle = ({ title, containerClass }) => {
   }, []);
 
   return (
-    <div ref={containerRef} className={clsx(containerClass)}>
+    <div ref={containerRef} className={containerClass}>
       <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
         {title.split(" ").map((word, idx) => (
           <div key={idx} className="overflow-hidden">

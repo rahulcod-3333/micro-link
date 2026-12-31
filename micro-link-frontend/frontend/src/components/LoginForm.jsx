@@ -1,19 +1,20 @@
+"use client";
+
 import React, { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import gsap from 'gsap';
-import { clearAuthTokens } from '../lib/auth';
 import { login, signup } from '../lib/api';
 
 const initialForm = { name: '', email: '', password: '' };
 
 export default function LoginForm() {
+  const router = useRouter();
   const [mode, setMode] = useState('login');
   const [form, setForm] = useState(initialForm);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
   const panelRef = useRef(null);
-
-  useEffect(() => { clearAuthTokens(); }, []);
 
   useEffect(() => {
     const context = gsap.context(() => {
@@ -39,7 +40,7 @@ export default function LoginForm() {
     try {
       if (mode === 'login') {
         await login({ email: form.email, password: form.password });
-        window.location.href = '/';
+        router.replace("/feed");
         return;
       }
       await signup(form);

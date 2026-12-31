@@ -1,32 +1,30 @@
-import { useState } from 'react';
-import { likePost, unlikePost } from '../lib/api';
+"use client";
+
+import { useToggleLikeMutation } from '../hooks/useAppQueries';
 import { formatRelativeTime, getInitials, getAvatarGradient } from '../lib/format';
 
 export default function PostCards({ post, initiallyLiked = false }) {
-  const [isLiked, setIsLiked] = useState(post.likedByMe || initiallyLiked);
-  
-  const [localLikeCount, setLocalLikeCount] = useState(post.likeCount || 0);
-  
-  const [busy, setBusy] = useState(false);
+  const likeMutation = useToggleLikeMutation();
+  const isLiked = Boolean(post.likedByMe ?? initiallyLiked);
+  const localLikeCount = Number(post.likeCount ?? 0);
+  const postMedia = Array.isArray(post.media)
+  ? [...post.media].sort(
+      (a, b) =>
+        (a.displayOrder ?? 0) - (b.displayOrder ?? 0)
+    )
+  : [];
+  const busy = likeMutation.isPending;
 
   async function handleLikeToggle() {
     if (busy) return;
-    setBusy(true);
 
     try {
-      if (isLiked) {
-        await unlikePost(post.id);
-        setIsLiked(false);
-        setLocalLikeCount((prev) => Math.max(0, prev - 1));
-      } else {
-        await likePost(post.id);
-        setIsLiked(true);
-        setLocalLikeCount((prev) => prev + 1);
-      }
+      await likeMutation.mutateAsync({
+        postId: post.id,
+        currentlyLiked: isLiked,
+      });
     } catch (error) {
-      console.error(error);
-    } finally {
-      setBusy(false);
+      console.error("Could not update post like:", error);
     }
   }
 
@@ -60,9 +58,46 @@ export default function PostCards({ post, initiallyLiked = false }) {
         </div>
       </div>
 
-      <p className="mt-4 whitespace-pre-wrap text-sm leading-7 text-slate-700 pl-[3.625rem]">
-        {post.content}
-      </p>
+      {/* Post media */}
+      {postMedia.length > 0 && (
+        <div className="mt-4 space-y-3 pl-[3.625rem]">
+
+          {postMedia.map((item) => (
+            <div
+              key={item.id}
+              className="overflow-hidden rounded-2xl bg-slate-950"
+            >
+
+              {item.mediaType === "IMAGE" ? (
+                <img
+                  src={item.mediaUrl}
+                  alt={post.content || "Post image"}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full max-h-[600px] object-contain"
+                />
+              ) : item.mediaType === "VIDEO" ? (
+                <video
+                  src={item.mediaUrl}
+                  controls
+                  playsInline 
+                  preload="metadata"
+                  className="w-full max-h-[600px]"
+                />
+              ) : null}
+
+            </div>
+          ))}
+
+        </div>
+      )}
+
+      {/* Caption */}
+      {post.content?.trim() && (
+        <p className="mt-4 whitespace-pre-wrap text-sm leading-7 text-slate-700 pl-[3.625rem]">
+          {post.content}
+        </p>
+      )}
 
       <div className="mt-5 flex items-center justify-between gap-4 border-t border-slate-100 pt-4 pl-[3.625rem]">
         

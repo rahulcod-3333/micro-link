@@ -7,7 +7,7 @@ import {
   saveAuthTokens,
 } from './auth';
 
-const API_BASE = (import.meta.env.PUBLIC_API_BASE_URL ?? 'http://localhost:8081').replace(/\/$/, '');
+const API_BASE = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8081").replace(/\/$/, "");
 
 let refreshPromise = null;
 
@@ -65,18 +65,33 @@ async function ensureAccessToken() {
 
   return refreshPromise;
 }
-
-async function request(path, options = {}) {
-  const token = await ensureAccessToken();
+function buildRequestHeaders(options, token) {
   const headers = new Headers(options.headers ?? {});
 
-  if (!headers.has('Content-Type') && options.body) {
-    headers.set('Content-Type', 'application/json');
+  const isFormData =
+    typeof FormData !== "undefined" &&
+    options.body instanceof FormData;
+
+  if (isFormData) {
+    // Let the browser generate multipart/form-data with its boundary.
+    headers.delete("Content-Type");
+  } else if (
+    options.body &&
+    !headers.has("Content-Type")
+  ) {
+    headers.set("Content-Type", "application/json");
   }
 
   if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
+    headers.set("Authorization", `Bearer ${token}`);
   }
+
+  return headers;
+}
+
+async function request(path, options = {}) {
+  const token = await ensureAccessToken();
+  const headers = buildRequestHeaders(options, token);
 
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
@@ -87,11 +102,7 @@ async function request(path, options = {}) {
     if ((response.status === 401 || response.status === 403) && getRefreshToken()) {
       try {
         const nextToken = await refreshAccessToken();
-        const retryHeaders = new Headers(options.headers ?? {});
-        if (!retryHeaders.has('Content-Type') && options.body) {
-          retryHeaders.set('Content-Type', 'application/json');
-        }
-        retryHeaders.set('Authorization', `Bearer ${nextToken}`);
+        const retryHeaders = buildRequestHeaders(options, nextToken);
 
         const retryResponse = await fetch(`${API_BASE}${path}`, {
           ...options,
@@ -158,10 +169,21 @@ export async function fetchMyPosts() {
   return request(`/api/v1/posts/core/users/${user.userId}/allPosts`);
 }
 
-export async function createPost(content) {
+export async function fetchUserPosts(userId) {
+  if (userId === null || userId === undefined) {
+    return [];
+  }
+
+  return request(
+    `/api/v1/posts/core/users/${encodeURIComponent(userId)}/allPosts`,
+    { method: "GET" }
+  );
+}
+
+export async function createPost(formData) {
   return request('/api/v1/posts/core', {
     method: 'POST',
-    body: JSON.stringify({ content }),
+    body: formData,
   });
 }
 
@@ -176,6 +198,7 @@ export async function unlikePost(postId) {
     method: 'DELETE',
   });
 }
+
 
 export async function fetchConnections() {
   return request('/api/v1/connections/connect/first-connected');
@@ -219,8 +242,9 @@ export async function fetchNotifications() {
   return request('/api/v1/notifications');
 }
 
-export async function fetchFeedPosts() {
-  return request('/api/v1/posts/core/feed', {
-    method: 'GET',
+export async function fetchFeedPosts({ signal } = {}) {
+  return request("/api/v1/posts/core/feed", {
+    method: "GET",
+    signal,
   });
 }
