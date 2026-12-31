@@ -2,11 +2,15 @@ package com.example.post_service.controller;
 
 import com.example.post_service.dto.PostCreateReqDto;
 import com.example.post_service.dto.PostDto;
+import com.example.post_service.dto.PostResponseDto;
 import com.example.post_service.service.PostService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -18,10 +22,14 @@ import java.util.List;
 public class PostController {
     private final PostService postService;
 
-    @PostMapping
-    public ResponseEntity<String> createPost(@RequestBody PostCreateReqDto postDto){
-        postService.createNewPost(postDto);
-        return ResponseEntity.ok("new post created");
+    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<PostDto> createPost(@RequestPart(value = "content", required = false) String content,
+                                              @RequestPart(value = "files", required = false) List<MultipartFile> files
+    ) {
+
+        PostDto post = postService.createNewPost(content, files);
+
+        return ResponseEntity.status(HttpStatus.CREATED).body(post);
     }
 
     @GetMapping("/{postId}")
@@ -36,4 +44,11 @@ public class PostController {
         List<PostDto> posts = postService.getAllPostsOfUser(userId);
         return ResponseEntity.ok(posts);
     }
+
+    @GetMapping("/feed")
+    public ResponseEntity<List<PostResponseDto>> getFeed() {
+        return ResponseEntity.ok(postService.getMyFeeds());
+    }
+
+
 }
